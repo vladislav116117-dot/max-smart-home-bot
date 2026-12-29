@@ -9,7 +9,7 @@ const PORT = process.env.PORT || 3000;
 const MAX_API = "https://platform-api2.max.ru";
 const MAX_BODY_BYTES = 1024 * 1024;
 
-const mainKeyboard = {
+const smartHomeKeyboard = {
   type: "inline_keyboard",
   payload: {
     buttons: [
@@ -17,7 +17,9 @@ const mainKeyboard = {
       [{ type: "callback", text: "📚 Статьи и обзоры", payload: "articles" }],
       [{ type: "callback", text: "💰 Расчёты и экономия", payload: "calculations" }],
       [{ type: "callback", text: "🌐 Сайт проекта", payload: "website" }],
-      [{ type: "callback", text: "🤝 Сотрудничество", payload: "cooperation" }]
+      [{ type: "callback", text: "🤝 Сотрудничество", payload: "cooperation" }],
+      [{ type: "link", text: "Канал в MAX", url: "https://max.ru/channel_byt50" }],
+      [{ type: "callback", text: "◆ Главное меню", payload: "vp:main" }]
     ]
   }
 };
@@ -25,7 +27,7 @@ const mainKeyboard = {
 const homeKeyboard = {
   type: "inline_keyboard",
   payload: {
-    buttons: [[{ type: "callback", text: "🏠 Главное меню", payload: "menu" }]]
+    buttons: [[{ type: "callback", text: "← Умный быт 5.0", payload: "menu" }]]
   }
 };
 
@@ -100,42 +102,104 @@ async function maxRequest(path, method, data) {
   return result;
 }
 
-async function sendMainMenu(userId) {
-  return maxRequest(`/messages?user_id=${encodeURIComponent(userId)}`, "POST", {
-    text: "Привет! 👋\n\nЯ бот проекта «Умный быт 5.0».\n\nПомогу разобраться в технологиях для дома, выбрать устройства и оценить реальную экономию.\n\nВыберите интересующий раздел:",
-    attachments: [mainKeyboard]
-  });
-}
-
-async function answerCallback(callbackId, payload) {
-  let message;
-  if (payload === "menu") {
-    message = {
-      text: "🏠 ГЛАВНОЕ МЕНЮ\n\nВыберите интересующий раздел:",
-      attachments: [mainKeyboard]
-    };
-  } else if (payload === "articles") {
-    message = {
-      text: pages.articles.text,
-      attachments: [{
-        type: "inline_keyboard",
-        payload: {
-          buttons: [
-            [{ type: "link", text: "Открыть Дзен", url: "https://dzen.ru/tech50" }],
-            [{ type: "callback", text: "🏠 Главное меню", payload: "menu" }]
-          ]
-        }
-      }]
-    };
-  } else if (pages[payload]) {
-    message = { text: pages[payload].text, attachments: [homeKeyboard] };
-  } else {
-    message = {
-      text: "Не удалось определить раздел. Вернёмся в главное меню.",
-      attachments: [mainKeyboard]
-    };
+// R1.02: stateless channel menus, retaining all legacy callback payloads.
+const cb = (text, payload) => [{ type: "callback", text, payload }];
+const link = (text, url) => [{ type: "link", text, url }];
+const keyboard = buttons => ({ type: "inline_keyboard", payload: { buttons } });
+const mainBack = cb("◆ Главное меню", "vp:main");
+const studioBack = cb("← Vlad Pro Studio", "vp:studio");
+const channelBack = cb("← Наши каналы", "vp:channels");
+const studioContact = "https://6max.ru/vladpro";
+function studioChannelButton() {
+  const value = process.env.VP_STUDIO_CHANNEL_URL;
+  if (value) {
+    try {
+      const url = new URL(value);
+      if (url.protocol === "https:" && url.hostname === "max.ru" && !url.username && !url.password && url.pathname !== "/" && !url.pathname.startsWith("/u/")) return link("◆ Канал студии", url.href);
+    } catch { /* missing/invalid configuration */ }
   }
-  return maxRequest(`/answers?callback_id=${encodeURIComponent(callbackId)}`, "POST", { message });
+  return cb("◆ Канал студии", "vp:studio_channel");
+}
+const smartChannel = "https://max.ru/channel_byt50";
+const dzenChannel = "https://dzen.ru/tech50";
+
+function studioSite() {
+  // No invented URL; enable only with the verified landing address.
+  const value = process.env.VP_STUDIO_SITE_URL;
+  if (!value) return null;
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" && !url.username && !url.password) return url.href;
+  } catch { /* missing/invalid configuration */ }
+  return null;
+}
+function siteButton() {
+  const url = studioSite();
+  return url ? link("🌐 Сайт студии", url) : cb("🌐 Сайт студии", "vp:site");
+}
+const mainKeyboard = keyboard([
+  cb("📢 Наши каналы", "vp:channels"),
+  cb("🧭 Навигация", "vp:navigation"),
+  cb("💼 Каталог и цены", "vp:catalog"),
+  cb("📁 Портфолио", "vp:portfolio"),
+  siteButton()
+]);
+function message(text, buttons) {
+  return { text, attachments: [keyboard(buttons)] };
+}
+function mainMenu() {
+  return {
+    text: "◆ VLAD PRO STUDIO\n\nТехнологии для жизни и бизнеса.\n\nНаши авторские проекты, услуги и полезные материалы. Выберите раздел:",
+    attachments: [mainKeyboard]
+  };
+}
+function resolveMenu(payload) {
+  switch (payload) {
+    case "vp:main": return mainMenu();
+    case "vp:channels": return message("📢 НАШИ КАНАЛЫ\n\nВыберите проект, который хотите открыть:", [
+      link("🏠 Умный быт 5.0", smartChannel),
+      studioChannelButton(),
+      link("📚 Технологии в быту", dzenChannel),
+      cb("🧭 Навигация", "vp:navigation"), mainBack
+    ]);
+    case "vp:navigation": return message("🧭 НАВИГАЦИЯ ПО КАНАЛАМ\n\nУ каждого проекта своё меню.", [
+      cb("🏠 Умный быт 5.0", "vp:smart"),
+      cb("◆ Vlad Pro Studio", "vp:studio"),
+      channelBack, mainBack
+    ]);
+    case "menu": // old main-menu buttons must still return to smart-home
+    case "vp:smart": return { text: "🏠 УМНЫЙ БЫТ 5.0\n\nСоветы, статьи и расчёты для вашего дома. Выберите раздел:", attachments: [smartHomeKeyboard] };
+    case "vp:studio_channel": return message("◆ VLAD PRO STUDIO\n\nСсылка на отдельный канал ещё не подключена. Связаться с Владиславом можно в MAX.", [link("💬 Написать", studioContact), studioBack, mainBack]);
+    case "vp:studio": return message("◆ VLAD PRO STUDIO\n\nАвтоматизация бизнеса, чат-боты, развитие каналов, рекламный дизайн и сопровождение.", [
+      studioChannelButton(),
+      cb("💼 Каталог и цены", "vp:catalog"),
+      cb("📁 Портфолио", "vp:portfolio"),
+      siteButton(), link("💬 Написать", studioContact), mainBack
+    ]);
+    case "vp:catalog": return message("💼 КАТАЛОГ И ЦЕНЫ\n\nРаздел каталога готовится к следующему обновлению. За актуальными предложениями можно обратиться в студию.", [link("💬 Написать", studioContact), studioBack, mainBack]);
+    case "vp:portfolio": return message("📁 ПОРТФОЛИО И КЕЙСЫ\n\nРаздел портфолио готовится. Связаться со студией можно здесь:", [link("💬 Написать", studioContact), studioBack, mainBack]);
+    case "vp:site": return message("🌐 САЙТ VLAD PRO STUDIO\n\nЛендинг готовится к запуску. Пока мы в MAX.", [link("💬 Написать", studioContact), studioBack, mainBack]);
+    case "articles": return message(pages.articles.text, [link("Открыть Дзен", dzenChannel), cb("← Умный быт 5.0", "menu"), mainBack]);
+    default:
+      if (typeof payload === "string" && Object.hasOwn(pages, payload)) {
+        return { text: pages[payload].text, attachments: [homeKeyboard] };
+      }
+      return { ...mainMenu(), text: "Не удалось определить раздел. Вернёмся в главное меню." };
+  }
+}
+function startMenu(payload) {
+  // MAX bot_started.payload: explicit allowlist, no redirects or execution from input.
+  switch (payload) {
+    case "smart_home": return resolveMenu("vp:smart");
+    case "vlad_pro": return resolveMenu("vp:studio");
+    default: return mainMenu();
+  }
+}
+async function sendMainMenu(userId, payload) {
+  return maxRequest(`/messages?user_id=${encodeURIComponent(userId)}`, "POST", startMenu(payload));
+}
+async function answerCallback(callbackId, payload) {
+  return maxRequest(`/answers?callback_id=${encodeURIComponent(callbackId)}`, "POST", { message: resolveMenu(payload) });
 }
 
 async function readRequestBody(req) {
@@ -222,7 +286,7 @@ const server = http.createServer(async (req, res) => {
         const sender = update.message?.sender;
         const text = (update.message?.body?.text || "").trim().toLowerCase();
         if (sender?.user_id && sender.is_bot !== true) {
-          if (text.startsWith("привет")) {
+          if (text.startsWith("привет") || text === "/start" || text === "/menu" || text === "меню") {
             await sendMainMenu(sender.user_id);
             console.log("MAX welcome menu sent");
           } else {
@@ -236,7 +300,7 @@ const server = http.createServer(async (req, res) => {
       } else if (update.update_type === "bot_started") {
         const userId = update.user?.user_id;
         if (userId) {
-          await sendMainMenu(userId);
+          await sendMainMenu(userId, update.payload);
           console.log("MAX welcome menu sent");
         }
       }
@@ -303,6 +367,7 @@ const server = http.createServer(async (req, res) => {
       res.end(JSON.stringify({ error: "Method not allowed" }));
       return;
     }
+    res.setHeader("X-Vlad-Pro-Bot-Release", "R1.02");
     sendJson(res, 200, { status: "online" });
     return;
   }
